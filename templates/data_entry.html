@@ -1,0 +1,280 @@
+{% extends "base.html" %}
+{% set active = 'data-entry' %}
+{% block title %}数据录入 - 环境监测系统{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+    <h2 class="mb-4">📝 监测数据录入</h2>
+    
+    <ul class="nav nav-tabs mb-4" id="dataTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="entry-tab" data-bs-toggle="tab" data-bs-target="#entry" type="button">
+                手动录入
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="history-tab" data-bs-toggle="tab" data-bs-target="#history" type="button">
+                历史数据
+            </button>
+        </li>
+    </ul>
+    
+    <div class="tab-content" id="dataTabContent">
+        <div class="tab-pane fade show active" id="entry" role="tabpanel">
+            <div class="card">
+                <div class="card-body">
+                    <form id="dataEntryForm">
+                        <div class="row mb-4">
+                            <div class="col-md-4">
+                                <label class="form-label">监测站点 *</label>
+                                <select class="form-select" name="station_id" id="stationSelect" required>
+                                    <option value="">请选择站点</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">监测时间</label>
+                                <input type="datetime-local" class="form-control" name="timestamp" id="timestampInput">
+                            </div>
+                        </div>
+                        
+                        <h5 class="mb-3">💧 水质指标</h5>
+                        <div class="row mb-4">
+                            <div class="col-md-3">
+                                <label class="form-label">pH值</label>
+                                <input type="number" step="0.01" class="form-control" name="water_ph" placeholder="6.5-8.5">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label">溶解氧 (mg/L)</label>
+                                <input type="number" step="0.01" class="form-control" name="water_do" placeholder="≥7.5为优">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label">COD (mg/L)</label>
+                                <input type="number" step="0.01" class="form-control" name="water_cod" placeholder="≤15为优">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label">氨氮 (mg/L)</label>
+                                <input type="number" step="0.01" class="form-control" name="water_nh3n" placeholder="≤0.5为优">
+                            </div>
+                        </div>
+                        
+                        <h5 class="mb-3">🌬️ 空气质量指标</h5>
+                        <div class="row mb-4">
+                            <div class="col-md-3">
+                                <label class="form-label">PM2.5 (μg/m³)</label>
+                                <input type="number" step="0.01" class="form-control" name="air_pm25" placeholder="≤35为优">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label">PM10 (μg/m³)</label>
+                                <input type="number" step="0.01" class="form-control" name="air_pm10" placeholder="≤70为优">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label">SO2 (μg/m³)</label>
+                                <input type="number" step="0.01" class="form-control" name="air_so2" placeholder="≤50为优">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label">NO2 (μg/m³)</label>
+                                <input type="number" step="0.01" class="form-control" name="air_no2" placeholder="≤40为优">
+                            </div>
+                        </div>
+                        
+                        <div class="row mb-4">
+                            <div class="col-md-3">
+                                <label class="form-label">O3 (μg/m³)</label>
+                                <input type="number" step="0.01" class="form-control" name="air_o3" placeholder="≤160为优">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label">CO (mg/m³)</label>
+                                <input type="number" step="0.01" class="form-control" name="air_co" placeholder="≤4为优">
+                            </div>
+                        </div>
+                        
+                        <div class="d-flex justify-content-end gap-3">
+                            <button type="button" class="btn btn-secondary" onclick="resetForm()">重置</button>
+                            <button type="button" class="btn btn-primary" onclick="submitData()">提交数据</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+        
+        <div class="tab-pane fade" id="history" role="tabpanel">
+            <div class="card">
+                <div class="card-body">
+                    <div class="row mb-3">
+                        <div class="col-md-3">
+                            <select class="form-select" id="filterStation">
+                                <option value="">所有站点</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <input type="date" class="form-control" id="filterStartDate" placeholder="开始日期">
+                        </div>
+                        <div class="col-md-3">
+                            <input type="date" class="form-control" id="filterEndDate" placeholder="结束日期">
+                        </div>
+                        <div class="col-md-3">
+                            <button class="btn btn-primary" onclick="filterData()">筛选</button>
+                        </div>
+                    </div>
+                    
+                    <div class="table-responsive">
+                        <table class="table table-hover">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>站点</th>
+                                    <th>时间</th>
+                                    <th>pH值</th>
+                                    <th>溶解氧</th>
+                                    <th>COD</th>
+                                    <th>PM2.5</th>
+                                    <th>PM10</th>
+                                </tr>
+                            </thead>
+                            <tbody id="historyTable">
+                                <tr>
+                                    <td colspan="8" class="text-center text-muted">加载中...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        loadStations();
+        setDefaultTime();
+        
+        const urlParams = new URLSearchParams(window.location.search);
+        const stationId = urlParams.get('station_id');
+        if (stationId) {
+            setTimeout(() => {
+                document.getElementById('stationSelect').value = stationId;
+            }, 500);
+        }
+    });
+    
+    function setDefaultTime() {
+        const now = new Date();
+        now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+        document.getElementById('timestampInput').value = now.toISOString().slice(0, 16);
+    }
+    
+    async function loadStations() {
+        try {
+            const response = await axios.get('/api/stations');
+            const stations = response.data;
+            
+            const stationSelect = document.getElementById('stationSelect');
+            const filterStation = document.getElementById('filterStation');
+            
+            const options = stations.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+            stationSelect.innerHTML = '<option value="">请选择站点</option>' + options;
+            filterStation.innerHTML = '<option value="">所有站点</option>' + options;
+            
+            loadHistoryData();
+        } catch (error) {
+            console.error('加载站点失败:', error);
+        }
+    }
+    
+    async function submitData() {
+        const form = document.getElementById('dataEntryForm');
+        const formData = new FormData(form);
+        
+        const data = {};
+        formData.forEach((value, key) => {
+            if (value !== '') {
+                if (key === 'station_id') {
+                    data[key] = parseInt(value);
+                } else if (key === 'timestamp') {
+                    data[key] = value.replace('T', ' ') + ':00';
+                } else {
+                    data[key] = parseFloat(value);
+                }
+            }
+        });
+        
+        if (!data.station_id) {
+            showToast('请选择监测站点', 'warning');
+            return;
+        }
+        
+        try {
+            showLoading();
+            const response = await axios.post('/api/environmental-data', data);
+            
+            if (response.data.success) {
+                showToast('数据提交成功', 'success');
+                resetForm();
+                loadHistoryData();
+            }
+        } catch (error) {
+            console.error('提交数据失败:', error);
+            showToast('提交数据失败', 'danger');
+        } finally {
+            hideLoading();
+        }
+    }
+    
+    function resetForm() {
+        document.getElementById('dataEntryForm').reset();
+        setDefaultTime();
+    }
+    
+    async function loadHistoryData(stationId, startDate, endDate) {
+        try {
+            let url = '/api/environmental-data';
+            const params = new URLSearchParams();
+            
+            if (stationId) params.append('station_id', stationId);
+            if (startDate) params.append('start_date', startDate);
+            if (endDate) params.append('end_date', endDate);
+            
+            if (params.toString()) {
+                url += '?' + params.toString();
+            }
+            
+            const response = await axios.get(url);
+            const data = response.data;
+            
+            const tbody = document.getElementById('historyTable');
+            
+            if (data.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted">暂无历史数据</td></tr>';
+                return;
+            }
+            
+            tbody.innerHTML = data.slice(0, 50).map(item => `
+                <tr>
+                    <td>${item.id}</td>
+                    <td><strong>${item.station_name || '-'}</strong></td>
+                    <td>${new Date(item.timestamp).toLocaleString()}</td>
+                    <td>${item.water_ph ? item.water_ph.toFixed(2) : '-'}</td>
+                    <td>${item.water_do ? item.water_do.toFixed(2) : '-'}</td>
+                    <td>${item.water_cod ? item.water_cod.toFixed(2) : '-'}</td>
+                    <td>${item.air_pm25 ? item.air_pm25.toFixed(2) : '-'}</td>
+                    <td>${item.air_pm10 ? item.air_pm10.toFixed(2) : '-'}</td>
+                </tr>
+            `).join('');
+            
+        } catch (error) {
+            console.error('加载历史数据失败:', error);
+        }
+    }
+    
+    function filterData() {
+        const stationId = document.getElementById('filterStation').value;
+        const startDate = document.getElementById('filterStartDate').value;
+        const endDate = document.getElementById('filterEndDate').value;
+        
+        loadHistoryData(stationId || null, startDate || null, endDate || null);
+    }
+</script>
+{% endblock %}
