@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% set active = 'stations' %}
+{% block title %}监测站点 - 环境监测系统{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2>📍 监测站点管理</h2>
+        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addStationModal">
+            ➕ 添加站点
+        </button>
+    </div>
+    
+    <div class="card">
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-hover">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>站点名称</th>
+                            <th>位置</th>
+                            <th>类型</th>
+                            <th>状态</th>
+                            <th>创建时间</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="stationsTable">
+                        <tr>
+                            <td colspan="7" class="text-center text-muted">加载中...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="addStationModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">添加监测站点</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <form id="addStationForm">
+                    <div class="mb-3">
+                        <label class="form-label">站点名称 *</label>
+                        <input type="text" class="form-control" name="name" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">位置</label>
+                        <input type="text" class="form-control" name="location">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">类型</label>
+                        <select class="form-select" name="type">
+                            <option value="water_air">水质+空气质量</option>
+                            <option value="water">仅水质监测</option>
+                            <option value="air">仅空气质量监测</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">状态</label>
+                        <select class="form-select" name="status">
+                            <option value="active">正常运行</option>
+                            <option value="maintenance">维护中</option>
+                            <option value="inactive">停用</option>
+                        </select>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" onclick="addStation()">保存</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        loadStations();
+    });
+    
+    async function loadStations() {
+        try {
+            const response = await axios.get('/api/stations');
+            const stations = response.data;
+            
+            const tbody = document.getElementById('stationsTable');
+            
+            if (stations.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">暂无站点数据</td></tr>';
+                return;
+            }
+            
+            const typeMap = {
+                'water_air': '水质+空气质量',
+                'water': '仅水质监测',
+                'air': '仅空气质量监测'
+            };
+            
+            const statusMap = {
+                'active': '正常运行',
+                'maintenance': '维护中',
+                'inactive': '停用'
+            };
+            
+            const statusBadgeMap = {
+                'active': 'success',
+                'maintenance': 'warning',
+                'inactive': 'danger'
+            };
+            
+            tbody.innerHTML = stations.map(station => `
+                <tr>
+                    <td>${station.id}</td>
+                    <td><strong>${station.name}</strong></td>
+                    <td>${station.location || '-'}</td>
+                    <td>${typeMap[station.type] || station.type}</td>
+                    <td>
+                        <span class="badge bg-${statusBadgeMap[station.status] || 'secondary'}">
+                            ${statusMap[station.status] || station.status}
+                        </span>
+                    </td>
+                    <td>${new Date(station.created_at).toLocaleString()}</td>
+                    <td>
+                        <button class="btn btn-sm btn-outline-primary" onclick="viewStationData(${station.id})">
+                            查看数据
+                        </button>
+                    </td>
+                </tr>
+            `).join('');
+            
+        } catch (error) {
+            console.error('加载站点失败:', error);
+            showToast('加载站点失败', 'danger');
+        }
+    }
+    
+    async function addStation() {
+        const form = document.getElementById('addStationForm');
+        const formData = new FormData(form);
+        
+        const data = {
+            name: formData.get('name'),
+            location: formData.get('location'),
+            type: formData.get('type'),
+            status: formData.get('status')
+        };
+        
+        if (!data.name) {
+            showToast('请输入站点名称', 'warning');
+            return;
+        }
+        
+        try {
+            showLoading();
+            const response = await axios.post('/api/stations', data);
+            
+            if (response.data.success) {
+                showToast('站点添加成功', 'success');
+                bootstrap.Modal.getInstance(document.getElementById('addStationModal')).hide();
+                form.reset();
+                loadStations();
+            }
+        } catch (error) {
+            console.error('添加站点失败:', error);
+            showToast('添加站点失败', 'danger');
+        } finally {
+            hideLoading();
+        }
+    }
+    
+    function viewStationData(stationId) {
+        window.location.href = `/data-entry?station_id=${stationId}`;
+    }
+</script>
+{% endblock %}

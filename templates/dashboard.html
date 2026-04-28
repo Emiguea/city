@@ -1,0 +1,394 @@
+{% extends "base.html" %}
+{% set active = 'dashboard' %}
+{% block title %}数据概览 - 环境监测系统{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+    <h2 class="mb-4">📊 环境数据概览</h2>
+    
+    <div class="row mb-4">
+        <div class="col-md-3">
+            <div class="card score-card">
+                <div class="card-body">
+                    <div class="score-value" id="overallScore">--</div>
+                    <div class="score-grade" id="overallGrade">加载中...</div>
+                    <div class="mt-2 text-muted">综合环境评分</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card score-card">
+                <div class="card-body">
+                    <div class="score-value" id="waterScore">--</div>
+                    <div class="score-grade" id="waterGrade">加载中...</div>
+                    <div class="mt-2 text-muted">水环境质量评分</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card score-card">
+                <div class="card-body">
+                    <div class="score-value" id="airScore">--</div>
+                    <div class="score-grade" id="airGrade">加载中...</div>
+                    <div class="mt-2 text-muted">空气质量评分</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card score-card">
+                <div class="card-body">
+                    <div class="score-value" id="alertCount">--</div>
+                    <div class="score-grade text-warning">待处理预警</div>
+                    <div class="mt-2 text-muted">当前预警数量</div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="row mb-4">
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header bg-transparent border-bottom-0">
+                    <h5 class="mb-0">📈 环境质量趋势</h5>
+                </div>
+                <div class="card-body">
+                    <div id="trendChart" class="chart-container"></div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header bg-transparent border-bottom-0">
+                    <h5 class="mb-0">🏆 区域环境质量排名</h5>
+                </div>
+                <div class="card-body">
+                    <div id="rankingChart" class="chart-container"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="row mb-4">
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header bg-transparent border-bottom-0">
+                    <h5 class="mb-0">💧 水质指标雷达图</h5>
+                </div>
+                <div class="card-body">
+                    <div id="waterRadarChart" class="chart-container"></div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header bg-transparent border-bottom-0">
+                    <h5 class="mb-0">🌬️ 空气质量雷达图</h5>
+                </div>
+                <div class="card-body">
+                    <div id="airRadarChart" class="chart-container"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="row">
+        <div class="col-md-12">
+            <div class="card">
+                <div class="card-header bg-transparent border-bottom-0">
+                    <h5 class="mb-0">⚠️ 最近预警信息</h5>
+                </div>
+                <div class="card-body">
+                    <div id="alertsList">
+                        <p class="text-muted text-center">加载中...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    let trendChart, rankingChart, waterRadarChart, airRadarChart;
+    
+    document.addEventListener('DOMContentLoaded', function() {
+        initCharts();
+        loadDashboardData();
+    });
+    
+    function initCharts() {
+        trendChart = echarts.init(document.getElementById('trendChart'));
+        rankingChart = echarts.init(document.getElementById('rankingChart'));
+        waterRadarChart = echarts.init(document.getElementById('waterRadarChart'));
+        airRadarChart = echarts.init(document.getElementById('airRadarChart'));
+        
+        window.addEventListener('resize', function() {
+            trendChart.resize();
+            rankingChart.resize();
+            waterRadarChart.resize();
+            airRadarChart.resize();
+        });
+    }
+    
+    async function loadDashboardData() {
+        showLoading();
+        try {
+            const [scoreRes, trendRes, rankingRes, alertsRes] = await Promise.all([
+                axios.get('/api/environmental-score'),
+                axios.get('/api/trend-data'),
+                axios.get('/api/ranking'),
+                axios.get('/api/alerts')
+            ]);
+            
+            updateScoreCards(scoreRes.data);
+            updateTrendChart(trendRes.data);
+            updateRankingChart(rankingRes.data);
+            updateRadarCharts(scoreRes.data);
+            updateAlertsList(alertsRes.data);
+            
+        } catch (error) {
+            console.error('加载数据失败:', error);
+            showToast('加载数据失败', 'danger');
+        } finally {
+            hideLoading();
+        }
+    }
+    
+    function updateScoreCards(data) {
+        if (data.overall_score) {
+            document.getElementById('overallScore').textContent = data.overall_score;
+            document.getElementById('overallGrade').textContent = data.grade || 'N/A';
+        }
+        if (data.water_score) {
+            document.getElementById('waterScore').textContent = data.water_score;
+        }
+        if (data.air_score) {
+            document.getElementById('airScore').textContent = data.air_score;
+        }
+    }
+    
+    function updateTrendChart(data) {
+        const option = {
+            tooltip: {
+                trigger: 'axis'
+            },
+            legend: {
+                data: ['PM2.5', 'PM10', 'COD', '氨氮']
+            },
+            grid: {
+                left: '3%',
+                right: '4%',
+                bottom: '3%',
+                containLabel: true
+            },
+            xAxis: {
+                type: 'category',
+                boundaryGap: false,
+                data: data.dates || []
+            },
+            yAxis: {
+                type: 'value'
+            },
+            series: [
+                {
+                    name: 'PM2.5',
+                    type: 'line',
+                    smooth: true,
+                    data: data.air_pm25 || [],
+                    itemStyle: { color: '#e74c3c' }
+                },
+                {
+                    name: 'PM10',
+                    type: 'line',
+                    smooth: true,
+                    data: data.air_pm10 || [],
+                    itemStyle: { color: '#e67e22' }
+                },
+                {
+                    name: 'COD',
+                    type: 'line',
+                    smooth: true,
+                    data: data.water_cod || [],
+                    itemStyle: { color: '#3498db' }
+                },
+                {
+                    name: '氨氮',
+                    type: 'line',
+                    smooth: true,
+                    data: data.water_nh3n || [],
+                    itemStyle: { color: '#2ecc71' }
+                }
+            ]
+        };
+        trendChart.setOption(option);
+    }
+    
+    function updateRankingChart(data) {
+        if (!data || data.length === 0) {
+            const option = {
+                title: {
+                    text: '暂无排名数据',
+                    left: 'center',
+                    top: 'center'
+                }
+            };
+            rankingChart.setOption(option);
+            return;
+        }
+        
+        const names = data.map(item => item.region);
+        const scores = data.map(item => item.overall_score);
+        
+        const option = {
+            tooltip: {
+                trigger: 'axis',
+                axisPointer: {
+                    type: 'shadow'
+                }
+            },
+            grid: {
+                left: '3%',
+                right: '4%',
+                bottom: '3%',
+                containLabel: true
+            },
+            xAxis: {
+                type: 'value',
+                max: 100
+            },
+            yAxis: {
+                type: 'category',
+                data: names.reverse()
+            },
+            series: [
+                {
+                    name: '综合评分',
+                    type: 'bar',
+                    data: scores.reverse(),
+                    itemStyle: {
+                        color: function(params) {
+                            const score = params.value;
+                            if (score >= 80) return '#2ecc71';
+                            if (score >= 60) return '#f1c40f';
+                            return '#e74c3c';
+                        }
+                    },
+                    label: {
+                        show: true,
+                        position: 'right',
+                        formatter: '{c}分'
+                    }
+                }
+            ]
+        };
+        rankingChart.setOption(option);
+    }
+    
+    function updateRadarCharts(data) {
+        const waterParams = data.water_parameters || {};
+        const airParams = data.air_parameters || {};
+        
+        const waterIndicator = [
+            { name: 'pH值', max: 14 },
+            { name: '溶解氧', max: 10 },
+            { name: 'COD', max: 100 },
+            { name: '氨氮', max: 10 }
+        ];
+        
+        const waterData = [
+            waterParams.water_ph?.mean || 0,
+            waterParams.water_do?.mean || 0,
+            waterParams.water_cod?.mean || 0,
+            waterParams.water_nh3n?.mean || 0
+        ];
+        
+        const waterOption = {
+            tooltip: {},
+            radar: {
+                indicator: waterIndicator,
+                radius: '60%'
+            },
+            series: [{
+                type: 'radar',
+                data: [{
+                    value: waterData,
+                    name: '水质指标',
+                    areaStyle: {
+                        color: 'rgba(52, 152, 219, 0.3)'
+                    }
+                }]
+            }]
+        };
+        waterRadarChart.setOption(waterOption);
+        
+        const airIndicator = [
+            { name: 'PM2.5', max: 200 },
+            { name: 'PM10', max: 300 },
+            { name: 'SO2', max: 200 },
+            { name: 'NO2', max: 200 },
+            { name: 'O3', max: 300 },
+            { name: 'CO', max: 20 }
+        ];
+        
+        const airData = [
+            airParams.air_pm25?.mean || 0,
+            airParams.air_pm10?.mean || 0,
+            airParams.air_so2?.mean || 0,
+            airParams.air_no2?.mean || 0,
+            airParams.air_o3?.mean || 0,
+            airParams.air_co?.mean || 0
+        ];
+        
+        const airOption = {
+            tooltip: {},
+            radar: {
+                indicator: airIndicator,
+                radius: '60%'
+            },
+            series: [{
+                type: 'radar',
+                data: [{
+                    value: airData,
+                    name: '空气质量',
+                    areaStyle: {
+                        color: 'rgba(231, 76, 60, 0.3)'
+                    }
+                }]
+            }]
+        };
+        airRadarChart.setOption(airOption);
+    }
+    
+    function updateAlertsList(alerts) {
+        const container = document.getElementById('alertsList');
+        
+        if (!alerts || alerts.length === 0) {
+            container.innerHTML = '<p class="text-muted text-center">暂无预警信息</p>';
+            document.getElementById('alertCount').textContent = '0';
+            return;
+        }
+        
+        const unresolvedAlerts = alerts.filter(a => !a.resolved);
+        document.getElementById('alertCount').textContent = unresolvedAlerts.length;
+        
+        const html = alerts.slice(0, 5).map(alert => `
+            <div class="alert ${alert.level === 'danger' ? 'alert-danger-custom' : 'alert-warning-custom'} mb-2" role="alert">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <strong>${alert.station_name || '未知站点'}</strong> - ${alert.type}
+                        <br>
+                        <small class="text-muted">${new Date(alert.created_at).toLocaleString()}</small>
+                    </div>
+                    <span class="badge ${alert.resolved ? 'bg-success' : (alert.level === 'danger' ? 'bg-danger' : 'bg-warning')}">
+                        ${alert.resolved ? '已解决' : '未解决'}
+                    </span>
+                </div>
+                <p class="mb-0 mt-2">${alert.message}</p>
+            </div>
+        `).join('');
+        
+        container.innerHTML = html;
+    }
+</script>
+{% endblock %}
