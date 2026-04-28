@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+{% set active = 'alerts' %}
+{% block title %}预警信息 - 环境监测系统{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+    <h2 class="mb-4">⚠️ 预警信息管理</h2>
+    
+    <div class="row mb-4">
+        <div class="col-md-4">
+            <div class="card score-card">
+                <div class="card-body">
+                    <div class="score-value" id="totalAlerts">0</div>
+                    <div class="score-grade">预警总数</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card score-card">
+                <div class="card-body">
+                    <div class="score-value text-danger" id="unresolvedAlerts">0</div>
+                    <div class="score-grade">待处理预警</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card score-card">
+                <div class="card-body">
+                    <div class="score-value text-success" id="resolvedAlerts">0</div>
+                    <div class="score-grade">已处理预警</div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="card">
+        <div class="card-body">
+            <div class="row mb-3">
+                <div class="col-md-3">
+                    <select class="form-select" id="filterLevel">
+                        <option value="">所有级别</option>
+                        <option value="warning">警告</option>
+                        <option value="danger">严重</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <select class="form-select" id="filterStatus">
+                        <option value="">所有状态</option>
+                        <option value="unresolved">待处理</option>
+                        <option value="resolved">已处理</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <select class="form-select" id="filterType">
+                        <option value="">所有类型</option>
+                        <option value="PM2.5">PM2.5</option>
+                        <option value="PM10">PM10</option>
+                        <option value="SO2">SO2</option>
+                        <option value="NO2">NO2</option>
+                        <option value="COD">COD</option>
+                        <option value="NH3N">氨氮</option>
+                        <option value="pH">pH值</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <button class="btn btn-primary" onclick="loadAlerts()">筛选</button>
+                </div>
+            </div>
+            
+            <div id="alertsList">
+                <p class="text-center text-muted">加载中...</p>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        loadAlerts();
+    });
+    
+    async function loadAlerts() {
+        try {
+            const response = await axios.get('/api/alerts');
+            let alerts = response.data;
+            
+            const filterLevel = document.getElementById('filterLevel').value;
+            const filterStatus = document.getElementById('filterStatus').value;
+            const filterType = document.getElementById('filterType').value;
+            
+            if (filterLevel) {
+                alerts = alerts.filter(a => a.level === filterLevel);
+            }
+            if (filterStatus === 'unresolved') {
+                alerts = alerts.filter(a => !a.resolved);
+            } else if (filterStatus === 'resolved') {
+                alerts = alerts.filter(a => a.resolved);
+            }
+            if (filterType) {
+                alerts = alerts.filter(a => a.type === filterType);
+            }
+            
+            updateAlertStats(response.data);
+            renderAlerts(alerts);
+            
+        } catch (error) {
+            console.error('加载预警失败:', error);
+            showToast('加载预警失败', 'danger');
+        }
+    }
+    
+    function updateAlertStats(alerts) {
+        document.getElementById('totalAlerts').textContent = alerts.length;
+        document.getElementById('unresolvedAlerts').textContent = alerts.filter(a => !a.resolved).length;
+        document.getElementById('resolvedAlerts').textContent = alerts.filter(a => a.resolved).length;
+    }
+    
+    function renderAlerts(alerts) {
+        const container = document.getElementById('alertsList');
+        
+        if (alerts.length === 0) {
+            container.innerHTML = '<p class="text-center text-muted">暂无预警信息</p>';
+            return;
+        }
+        
+        const levelMap = {
+            'warning': '警告',
+            'danger': '严重'
+        };
+        
+        const html = alerts.map(alert => `
+            <div class="alert ${alert.level === 'danger' ? 'alert-danger-custom' : 'alert-warning-custom'} mb-3" role="alert">
+                <div class="d-flex justify-content-between align-items-start">
+                    <div class="flex-grow-1">
+                        <div class="d-flex align-items-center gap-2 mb-2">
+                            <span class="badge ${alert.resolved ? 'bg-success' : (alert.level === 'danger' ? 'bg-danger' : 'bg-warning')}">
+                                ${alert.resolved ? '已处理' : levelMap[alert.level] || alert.level}
+                            </span>
+                            <span class="badge bg-secondary">${alert.type}</span>
+                            <strong class="me-2">${alert.station_name || '未知站点'}</strong>
+                        </div>
+                        <p class="mb-2">${alert.message}</p>
+                        <small class="text-muted">
+                            预警时间: ${new Date(alert.created_at).toLocaleString()}
+                            ${alert.resolved ? ` | 处理时间: ${alert.resolved_at ? new Date(alert.resolved_at).toLocaleString() : ''}` : ''}
+                        </small>
+                    </div>
+                    <div class="ms-3">
+                        ${!alert.resolved ? `
+                        <button class="btn btn-sm btn-outline-success" onclick="resolveAlert(${alert.id})">
+                            标记已处理
+                        </button>
+                        ` : ''}
+                    </div>
+                </div>
+            </div>
+        `).join('');
+        
+        container.innerHTML = html;
+    }
+    
+    async function resolveAlert(alertId) {
+        if (!confirm('确定要将此预警标记为已处理吗？')) {
+            return;
+        }
+        
+        try {
+            showLoading();
+            const response = await axios.put(`/api/alerts/${alertId}/resolve`);
+            
+            if (response.data.success) {
+                showToast('预警已标记为已处理', 'success');
+                loadAlerts();
+            }
+        } catch (error) {
+            console.error('处理预警失败:', error);
+            showToast('处理预警失败', 'danger');
+        } finally {
+            hideLoading();
+        }
+    }
+</script>
+{% endblock %}
