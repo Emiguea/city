@@ -575,6 +575,209 @@ def calculate_region_ranking(df, region_name):
         'trend': score_info.get('trend', {}).get('direction', 'unknown')
     }
 
+GWP_VALUES = {
+    'co2': 1,
+    'ch4': 28,
+    'n2o': 265
+}
+
+NATIONAL_CARBON_INTENSITY_2025 = 55.0
+
+FOREST_CARBON_SEQUESTRATION_RATE = {
+    'forest': 5.8,
+    'grassland': 2.3,
+    'wetland': 12.5
+}
+
+CARBON_SEQUESTRATION_PROJECT_TYPES = {
+    'afforestation': {
+        'name': '植树造林',
+        'base_rate_per_ha': 5.8,
+        'years_to_mature': 20,
+        'description': '通过人工造林增加森林碳汇'
+    },
+    'reforestation': {
+        'name': '森林恢复',
+        'base_rate_per_ha': 4.5,
+        'years_to_mature': 15,
+        'description': '恢复退化森林的碳汇能力'
+    },
+    'agroforestry': {
+        'name': '农林业复合',
+        'base_rate_per_ha': 3.2,
+        'years_to_mature': 10,
+        'description': '农林复合经营增加碳汇'
+    },
+    'grassland_restoration': {
+        'name': '草地恢复',
+        'base_rate_per_ha': 2.3,
+        'years_to_mature': 8,
+        'description': '恢复退化草地的碳汇能力'
+    },
+    'wetland_restoration': {
+        'name': '湿地恢复',
+        'base_rate_per_ha': 12.5,
+        'years_to_mature': 10,
+        'description': '恢复湿地生态系统的碳汇能力'
+    },
+    'soil_carbon_management': {
+        'name': '农田土壤碳管理',
+        'base_rate_per_ha': 0.8,
+        'years_to_mature': 5,
+        'description': '通过保护性耕作等措施增加土壤碳汇'
+    }
+}
+
+def calculate_co2_equivalent(co2_emission=0, ch4_emission=0, n2o_emission=0):
+    co2e = (co2_emission or 0) * GWP_VALUES['co2'] + \
+           (ch4_emission or 0) * GWP_VALUES['ch4'] + \
+           (n2o_emission or 0) * GWP_VALUES['n2o']
+    return round(co2e, 2)
+
+def calculate_carbon_intensity(total_co2e, gdp_value, unit='ton_co2e_per_10k_gdp'):
+    if not gdp_value or gdp_value <= 0:
+        return None
+    
+    if unit == 'ton_co2e_per_10k_gdp':
+        intensity = (total_co2e / gdp_value) * 10000
+    elif unit == 'ton_co2e_per_gdp':
+        intensity = total_co2e / gdp_value
+    else:
+        intensity = total_co2e / gdp_value
+    
+    return round(intensity, 2)
+
+def calculate_carbon_sequestration(
+    forest_area=0,
+    grassland_area=0,
+    wetland_area=0,
+    project_type=None,
+    project_area=0,
+    years=1
+):
+    result = {
+        'annual_sequestration': 0,
+        'total_sequestration': 0,
+        'breakdown': {},
+        'project_details': None
+    }
+    
+    forest_seq = (forest_area or 0) * FOREST_CARBON_SEQUESTRATION_RATE['forest']
+    grassland_seq = (grassland_area or 0) * FOREST_CARBON_SEQUESTRATION_RATE['grassland']
+    wetland_seq = (wetland_area or 0) * FOREST_CARBON_SEQUESTRATION_RATE['wetland']
+    
+    annual_total = forest_seq + grassland_seq + wetland_seq
+    
+    result['breakdown'] = {
+        'forest': {
+            'area_ha': forest_area,
+            'rate_per_ha': FOREST_CARBON_SEQUESTRATION_RATE['forest'],
+            'annual_sequestration': round(forest_seq, 2)
+        },
+        'grassland': {
+            'area_ha': grassland_area,
+            'rate_per_ha': FOREST_CARBON_SEQUESTRATION_RATE['grassland'],
+            'annual_sequestration': round(grassland_seq, 2)
+        },
+        'wetland': {
+            'area_ha': wetland_area,
+            'rate_per_ha': FOREST_CARBON_SEQUESTRATION_RATE['wetland'],
+            'annual_sequestration': round(wetland_seq, 2)
+        }
+    }
+    
+    if project_type and project_type in CARBON_SEQUESTRATION_PROJECT_TYPES:
+        project_info = CARBON_SEQUESTRATION_PROJECT_TYPES[project_type]
+        project_annual_seq = (project_area or 0) * project_info['base_rate_per_ha']
+        
+        annual_total += project_annual_seq
+        
+        result['project_details'] = {
+            'project_type': project_type,
+            'project_name': project_info['name'],
+            'description': project_info['description'],
+            'area_ha': project_area,
+            'base_rate_per_ha': project_info['base_rate_per_ha'],
+            'years_to_mature': project_info['years_to_mature'],
+            'annual_sequestration': round(project_annual_seq, 2)
+        }
+        
+        result['breakdown']['project'] = {
+            'type': project_type,
+            'area_ha': project_area,
+            'rate_per_ha': project_info['base_rate_per_ha'],
+            'annual_sequestration': round(project_annual_seq, 2)
+        }
+    
+    result['annual_sequestration'] = round(annual_total, 2)
+    result['total_sequestration'] = round(annual_total * years, 2)
+    result['years'] = years
+    
+    result['equivalent_benefits'] = {
+        'trees_equivalent': round(annual_total / 22, 0),
+        'cars_off_road': round(annual_total / 4.6, 0),
+        'electricity_households': round(annual_total / 0.5, 0)
+    }
+    
+    return result
+
+def calculate_governance_carbon_impact(
+    before_emissions,
+    after_emissions,
+    carbon_sequestration=0,
+    project_type=None
+):
+    result = {
+        'emission_reduction': 0,
+        'emission_reduction_percent': 0,
+        'total_carbon_impact': 0,
+        'sequestration_contribution': 0,
+        'carbon_credit_potential': 0
+    }
+    
+    before_co2e = calculate_co2_equivalent(
+        co2_emission=before_emissions.get('co2', 0),
+        ch4_emission=before_emissions.get('ch4', 0),
+        n2o_emission=before_emissions.get('n2o', 0)
+    )
+    
+    after_co2e = calculate_co2_equivalent(
+        co2_emission=after_emissions.get('co2', 0),
+        ch4_emission=after_emissions.get('ch4', 0),
+        n2o_emission=after_emissions.get('n2o', 0)
+    )
+    
+    emission_reduction = before_co2e - after_co2e
+    result['emission_reduction'] = round(emission_reduction, 2)
+    
+    if before_co2e > 0:
+        result['emission_reduction_percent'] = round((emission_reduction / before_co2e) * 100, 2)
+    
+    result['sequestration_contribution'] = round(carbon_sequestration, 2)
+    result['total_carbon_impact'] = round(emission_reduction + carbon_sequestration, 2)
+    
+    result['carbon_credit_potential'] = round(result['total_carbon_impact'] * 0.7, 2)
+    
+    result['before_after_comparison'] = {
+        'before': {
+            'co2': before_emissions.get('co2', 0),
+            'ch4': before_emissions.get('ch4', 0),
+            'n2o': before_emissions.get('n2o', 0),
+            'co2e': before_co2e
+        },
+        'after': {
+            'co2': after_emissions.get('co2', 0),
+            'ch4': after_emissions.get('ch4', 0),
+            'n2o': after_emissions.get('n2o', 0),
+            'co2e': after_co2e
+        }
+    }
+    
+    if project_type and project_type in CARBON_SEQUESTRATION_PROJECT_TYPES:
+        result['project_info'] = CARBON_SEQUESTRATION_PROJECT_TYPES[project_type]
+    
+    return result
+
 def get_weight_info():
     return {
         'water_weights': WATER_WEIGHTS,
@@ -592,5 +795,7 @@ def get_weight_info():
             'air_so2': 'SO2 - 二氧化硫，权重10%',
             'air_o3': 'O3 - 臭氧，权重10%',
             'air_co': 'CO - 一氧化碳，权重10%'
-        }
+        },
+        'gwp_values': GWP_VALUES,
+        'carbon_sequestration_projects': CARBON_SEQUESTRATION_PROJECT_TYPES
     }

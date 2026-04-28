@@ -9,7 +9,10 @@ app = Flask(__name__)
 app.config.from_object(Config)
 db.init_app(app)
 
-from models import MonitoringStation, EnvironmentalData, GovernanceProject, Alert
+from models import (
+    MonitoringStation, EnvironmentalData, GovernanceProject, Alert,
+    CarbonMonitoringData, CarbonFlowData, RegionalCarbonStats
+)
 
 @app.route('/')
 def index():
@@ -34,6 +37,10 @@ def governance():
 @app.route('/alerts')
 def alerts():
     return render_template('alerts.html')
+
+@app.route('/carbon-dashboard')
+def carbon_dashboard():
+    return render_template('carbon_dashboard.html')
 
 @app.route('/api/stations', methods=['GET', 'POST'])
 def api_stations():
@@ -438,6 +445,319 @@ def check_alerts(env_data):
     
     db.session.commit()
 
+@app.route('/api/carbon-monitoring', methods=['GET', 'POST'])
+def api_carbon_monitoring():
+    if request.method == 'GET':
+        station_id = request.args.get('station_id')
+        start_date = request.args.get('start_date')
+        end_date = request.args.get('end_date')
+        
+        query = CarbonMonitoringData.query
+        
+        if station_id:
+            query = query.filter_by(station_id=int(station_id))
+        if start_date:
+            query = query.filter(CarbonMonitoringData.timestamp >= datetime.strptime(start_date, '%Y-%m-%d'))
+        if end_date:
+            query = query.filter(CarbonMonitoringData.timestamp <= datetime.strptime(end_date, '%Y-%m-%d') + timedelta(days=1))
+        
+        data = query.order_by(CarbonMonitoringData.timestamp.desc()).all()
+        
+        return jsonify([{
+            'id': d.id,
+            'station_id': d.station_id,
+            'station_name': d.station.name if d.station else None,
+            'timestamp': d.timestamp.isoformat(),
+            'co2_concentration': d.co2_concentration,
+            'ch4_concentration': d.ch4_concentration,
+            'n2o_concentration': d.n2o_concentration,
+            'co2_emission': d.co2_emission,
+            'ch4_emission': d.ch4_emission,
+            'n2o_emission': d.n2o_emission,
+            'co2_equivalent': d.co2_equivalent
+        } for d in data])
+    
+    elif request.method == 'POST':
+        data = request.get_json()
+        
+        co2_emission = data.get('co2_emission', 0) or 0
+        ch4_emission = data.get('ch4_emission', 0) or 0
+        n2o_emission = data.get('n2o_emission', 0) or 0
+        
+        co2_equivalent = co2_emission + ch4_emission * 28 + n2o_emission * 265
+        
+        carbon_data = CarbonMonitoringData(
+            station_id=data['station_id'],
+            timestamp=datetime.strptime(data['timestamp'], '%Y-%m-%d %H:%M:%S') if data.get('timestamp') else datetime.now(),
+            co2_concentration=data.get('co2_concentration'),
+            ch4_concentration=data.get('ch4_concentration'),
+            n2o_concentration=data.get('n2o_concentration'),
+            co2_emission=co2_emission,
+            ch4_emission=ch4_emission,
+            n2o_emission=n2o_emission,
+            co2_equivalent=co2_equivalent
+        )
+        db.session.add(carbon_data)
+        db.session.commit()
+        
+        return jsonify({'success': True, 'id': carbon_data.id, 'co2_equivalent': co2_equivalent})
+
+@app.route('/api/carbon-flow', methods=['GET', 'POST'])
+def api_carbon_flow():
+    if request.method == 'GET':
+        year = request.args.get('year')
+        region = request.args.get('region')
+        
+        query = CarbonFlowData.query
+        
+        if year:
+            query = query.filter_by(year=int(year))
+        if region:
+            query = query.filter_by(region=region)
+        
+        data = query.all()
+        
+        return jsonify([{
+            'id': d.id,
+            'year': d.year,
+            'month': d.month,
+            'region': d.region,
+            'source_type': d.source_type,
+            'energy_type': d.energy_type,
+            'sector': d.sector,
+            'co2_emission': d.co2_emission,
+            'ch4_emission': d.ch4_emission,
+            'n2o_emission': d.n2o_emission,
+            'total_co2e': d.total_co2e
+        } for d in data])
+    
+    elif request.method == 'POST':
+        data = request.get_json()
+        
+        co2_emission = data.get('co2_emission', 0) or 0
+        ch4_emission = data.get('ch4_emission', 0) or 0
+        n2o_emission = data.get('n2o_emission', 0) or 0
+        
+        total_co2e = co2_emission + ch4_emission * 28 + n2o_emission * 265
+        
+        flow_data = CarbonFlowData(
+            year=data['year'],
+            month=data.get('month'),
+            region=data.get('region'),
+            source_type=data.get('source_type'),
+            energy_type=data.get('energy_type'),
+            sector=data.get('sector'),
+            co2_emission=co2_emission,
+            ch4_emission=ch4_emission,
+            n2o_emission=n2o_emission,
+            total_co2e=total_co2e
+        )
+        db.session.add(flow_data)
+        db.session.commit()
+        
+        return jsonify({'success': True, 'id': flow_data.id})
+
+@app.route('/api/regional-carbon-stats', methods=['GET', 'POST'])
+def api_regional_carbon_stats():
+    if request.method == 'GET':
+        region = request.args.get('region')
+        year = request.args.get('year')
+        
+        query = RegionalCarbonStats.query
+        
+        if region:
+            query = query.filter_by(region=region)
+        if year:
+            query = query.filter_by(year=int(year))
+        
+        data = query.order_by(RegionalCarbonStats.year.desc()).all()
+        
+        return jsonify([{
+            'id': d.id,
+            'region': d.region,
+            'year': d.year,
+            'total_co2_emission': d.total_co2_emission,
+            'total_ch4_emission': d.total_ch4_emission,
+            'total_n2o_emission': d.total_n2o_emission,
+            'total_co2e': d.total_co2e,
+            'gdp_value': d.gdp_value,
+            'carbon_intensity': d.carbon_intensity,
+            'carbon_sequestration': d.carbon_sequestration,
+            'net_emission': d.net_emission
+        } for d in data])
+    
+    elif request.method == 'POST':
+        data = request.get_json()
+        
+        total_co2 = data.get('total_co2_emission', 0) or 0
+        total_ch4 = data.get('total_ch4_emission', 0) or 0
+        total_n2o = data.get('total_n2o_emission', 0) or 0
+        gdp = data.get('gdp_value')
+        carbon_sequestration = data.get('carbon_sequestration', 0) or 0
+        
+        total_co2e = total_co2 + total_ch4 * 28 + total_n2o * 265
+        carbon_intensity = (total_co2e / gdp * 10000) if gdp and gdp > 0 else None
+        net_emission = total_co2e - carbon_sequestration
+        
+        stats = RegionalCarbonStats(
+            region=data['region'],
+            year=data['year'],
+            total_co2_emission=total_co2,
+            total_ch4_emission=total_ch4,
+            total_n2o_emission=total_n2o,
+            total_co2e=total_co2e,
+            gdp_value=gdp,
+            carbon_intensity=carbon_intensity,
+            carbon_sequestration=carbon_sequestration,
+            net_emission=net_emission
+        )
+        db.session.add(stats)
+        db.session.commit()
+        
+        return jsonify({
+            'success': True, 
+            'id': stats.id,
+            'total_co2e': total_co2e,
+            'carbon_intensity': carbon_intensity,
+            'net_emission': net_emission
+        })
+
+@app.route('/api/carbon-dashboard-data', methods=['GET'])
+def api_carbon_dashboard_data():
+    year = request.args.get('year', datetime.now().year, type=int)
+    region = request.args.get('region')
+    
+    from utils import (
+        NATIONAL_CARBON_INTENSITY_2025, 
+        FOREST_CARBON_SEQUESTRATION_RATE,
+        calculate_carbon_sequestration
+    )
+    
+    stats_query = RegionalCarbonStats.query.filter_by(year=year)
+    if region:
+        stats_query = stats_query.filter_by(region=region)
+    stats = stats_query.first()
+    
+    flow_data = CarbonFlowData.query.filter_by(year=year).all()
+    
+    national_intensity = NATIONAL_CARBON_INTENSITY_2025
+    
+    result = {
+        'year': year,
+        'national_carbon_intensity': national_intensity,
+        'regional_stats': None,
+        'carbon_flow_sankey': None,
+        'sector_emissions': None,
+        'carbon_sequestration_info': {
+            'forest_rate_per_ha': FOREST_CARBON_SEQUESTRATION_RATE['forest'],
+            'grassland_rate_per_ha': FOREST_CARBON_SEQUESTRATION_RATE['grassland'],
+            'wetland_rate_per_ha': FOREST_CARBON_SEQUESTRATION_RATE['wetland']
+        }
+    }
+    
+    if stats:
+        result['regional_stats'] = {
+            'region': stats.region,
+            'total_co2e': stats.total_co2e,
+            'gdp_value': stats.gdp_value,
+            'carbon_intensity': stats.carbon_intensity,
+            'carbon_intensity_vs_national': {
+                'difference': stats.carbon_intensity - national_intensity if stats.carbon_intensity else None,
+                'ratio': stats.carbon_intensity / national_intensity * 100 if stats.carbon_intensity and national_intensity else None
+            },
+            'carbon_sequestration': stats.carbon_sequestration,
+            'net_emission': stats.net_emission
+        }
+    
+    if flow_data:
+        energy_sectors = {}
+        for item in flow_data:
+            sector = item.sector or '其他'
+            if sector not in energy_sectors:
+                energy_sectors[sector] = {
+                    'co2': 0, 'ch4': 0, 'n2o': 0, 'co2e': 0
+                }
+            energy_sectors[sector]['co2'] += item.co2_emission or 0
+            energy_sectors[sector]['ch4'] += item.ch4_emission or 0
+            energy_sectors[sector]['n2o'] += item.n2o_emission or 0
+            energy_sectors[sector]['co2e'] += item.total_co2e or 0
+        
+        result['sector_emissions'] = energy_sectors
+        
+        sankey_nodes = []
+        sankey_links = []
+        node_index = {}
+        idx = 0
+        
+        energy_types = ['煤炭', '石油', '天然气', '电力', '可再生能源']
+        sectors = ['能源生产', '工业', '交通', '建筑', '农业']
+        
+        for et in energy_types:
+            node_index[et] = idx
+            sankey_nodes.append({'name': et})
+            idx += 1
+        
+        for s in sectors:
+            node_index[s] = idx
+            sankey_nodes.append({'name': s})
+            idx += 1
+        
+        node_index['碳排放'] = idx
+        sankey_nodes.append({'name': '碳排放'})
+        
+        sample_flows = [
+            {'source': '煤炭', 'target': '能源生产', 'value': 4500},
+            {'source': '石油', 'target': '能源生产', 'value': 1200},
+            {'source': '天然气', 'target': '能源生产', 'value': 800},
+            {'source': '可再生能源', 'target': '能源生产', 'value': 500},
+            {'source': '煤炭', 'target': '工业', 'value': 3000},
+            {'source': '石油', 'target': '工业', 'value': 1500},
+            {'source': '电力', 'target': '工业', 'value': 2000},
+            {'source': '石油', 'target': '交通', 'value': 2500},
+            {'source': '电力', 'target': '交通', 'value': 300},
+            {'source': '天然气', 'target': '建筑', 'value': 600},
+            {'source': '电力', 'target': '建筑', 'value': 1200},
+            {'source': '能源生产', 'target': '碳排放', 'value': 5500},
+            {'source': '工业', 'target': '碳排放', 'value': 4200},
+            {'source': '交通', 'target': '碳排放', 'value': 2000},
+            {'source': '建筑', 'target': '碳排放', 'value': 1100},
+        ]
+        
+        for flow in sample_flows:
+            if flow['source'] in node_index and flow['target'] in node_index:
+                sankey_links.append({
+                    'source': node_index[flow['source']],
+                    'target': node_index[flow['target']],
+                    'value': flow['value']
+                })
+        
+        result['carbon_flow_sankey'] = {
+            'nodes': sankey_nodes,
+            'links': sankey_links
+        }
+    
+    return jsonify(result)
+
+@app.route('/api/carbon-sequestration-calculate', methods=['POST'])
+def api_calculate_carbon_sequestration():
+    from utils import calculate_carbon_sequestration
+    
+    data = request.get_json()
+    
+    forest_area = data.get('forest_area', 0)
+    grassland_area = data.get('grassland_area', 0)
+    wetland_area = data.get('wetland_area', 0)
+    years = data.get('years', 1)
+    
+    result = calculate_carbon_sequestration(
+        forest_area=forest_area,
+        grassland_area=grassland_area,
+        wetland_area=wetland_area,
+        years=years
+    )
+    
+    return jsonify(result)
+
 def init_db():
     db.create_all()
     
@@ -452,6 +772,54 @@ def init_db():
             db.session.add(s)
         db.session.commit()
         print('Sample stations created.')
+    
+    if RegionalCarbonStats.query.count() == 0:
+        sample_stats = [
+            RegionalCarbonStats(
+                region='本乡镇',
+                year=2025,
+                total_co2_emission=125000,
+                total_ch4_emission=1200,
+                total_n2o_emission=45,
+                total_co2e=125000 + 1200*28 + 45*265,
+                gdp_value=285000,
+                carbon_intensity=(125000 + 1200*28 + 45*265) / 285000 * 10000,
+                carbon_sequestration=15000,
+                net_emission=(125000 + 1200*28 + 45*265) - 15000
+            ),
+            RegionalCarbonStats(
+                region='本乡镇',
+                year=2024,
+                total_co2_emission=132000,
+                total_ch4_emission=1350,
+                total_n2o_emission=48,
+                total_co2e=132000 + 1350*28 + 48*265,
+                gdp_value=268000,
+                carbon_intensity=(132000 + 1350*28 + 48*265) / 268000 * 10000,
+                carbon_sequestration=14200,
+                net_emission=(132000 + 1350*28 + 48*265) - 14200
+            )
+        ]
+        for s in sample_stats:
+            db.session.add(s)
+        db.session.commit()
+        print('Sample regional carbon stats created.')
+    
+    if CarbonFlowData.query.count() == 0:
+        sample_flows = [
+            CarbonFlowData(year=2025, month=1, region='本乡镇', source_type='化石燃料', energy_type='煤炭', sector='能源生产', co2_emission=12000, total_co2e=12000),
+            CarbonFlowData(year=2025, month=1, region='本乡镇', source_type='化石燃料', energy_type='石油', sector='能源生产', co2_emission=3500, total_co2e=3500),
+            CarbonFlowData(year=2025, month=1, region='本乡镇', source_type='化石燃料', energy_type='天然气', sector='能源生产', co2_emission=2200, total_co2e=2200),
+            CarbonFlowData(year=2025, month=1, region='本乡镇', source_type='化石燃料', energy_type='煤炭', sector='工业', co2_emission=8500, total_co2e=8500),
+            CarbonFlowData(year=2025, month=1, region='本乡镇', source_type='化石燃料', energy_type='石油', sector='工业', co2_emission=4200, total_co2e=4200),
+            CarbonFlowData(year=2025, month=1, region='本乡镇', source_type='化石燃料', energy_type='石油', sector='交通', co2_emission=6800, total_co2e=6800),
+            CarbonFlowData(year=2025, month=1, region='本乡镇', source_type='化石燃料', energy_type='天然气', sector='建筑', co2_emission=1800, total_co2e=1800),
+            CarbonFlowData(year=2025, month=1, region='本乡镇', source_type='农业活动', energy_type=None, sector='农业', ch4_emission=95, n2o_emission=3.5, total_co2e=95*28 + 3.5*265),
+        ]
+        for f in sample_flows:
+            db.session.add(f)
+        db.session.commit()
+        print('Sample carbon flow data created.')
 
 if __name__ == '__main__':
     with app.app_context():
