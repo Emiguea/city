@@ -1,0 +1,568 @@
+{% extends "base.html" %}
+{% set active = 'carbon' %}
+{% block title %}减污降碳协同看板 - 环境监测系统{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+    <h2 class="mb-4">🌍 减污降碳协同看板</h2>
+    
+    <div class="row mb-4">
+        <div class="col-md-3">
+            <div class="card score-card">
+                <div class="card-body">
+                    <div class="score-value" id="totalCo2e">--</div>
+                    <div class="score-grade">总碳排放 (吨CO₂e)</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card score-card">
+                <div class="card-body">
+                    <div class="score-value" id="carbonIntensity">--</div>
+                    <div class="score-grade">碳排放强度 (吨/万元GDP)</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card score-card">
+                <div class="card-body">
+                    <div class="score-value" id="carbonSequestration">--</div>
+                    <div class="score-grade">碳汇量 (吨CO₂e)</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card score-card">
+                <div class="card-body">
+                    <div class="score-value" id="netEmission">--</div>
+                    <div class="score-grade">净排放量 (吨CO₂e)</div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="row mb-4">
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header bg-transparent border-bottom-0 d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0">📊 单位GDP碳排放强度对比</h5>
+                    <select class="form-select form-select-sm" id="yearSelect" style="width: 120px;">
+                        <option value="2025">2025年</option>
+                        <option value="2024">2024年</option>
+                    </select>
+                </div>
+                <div class="card-body">
+                    <div id="intensityChart" class="chart-container"></div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header bg-transparent border-bottom-0">
+                    <h5 class="mb-0">🔄 能源-工业-交通碳流路径</h5>
+                </div>
+                <div class="card-body">
+                    <div id="sankeyChart" class="chart-container"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="row mb-4">
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header bg-transparent border-bottom-0">
+                    <h5 class="mb-0">🏭 各行业碳排放占比</h5>
+                </div>
+                <div class="card-body">
+                    <div id="sectorChart" class="chart-container"></div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header bg-transparent border-bottom-0">
+                    <h5 class="mb-0">🌲 碳汇计算器</h5>
+                </div>
+                <div class="card-body">
+                    <form id="carbonSequestrationForm">
+                        <div class="row mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label">森林面积 (公顷)</label>
+                                <input type="number" step="0.01" class="form-control" name="forest_area" placeholder="如: 100">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">草地面积 (公顷)</label>
+                                <input type="number" step="0.01" class="form-control" name="grassland_area" placeholder="如: 50">
+                            </div>
+                        </div>
+                        <div class="row mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label">湿地面积 (公顷)</label>
+                                <input type="number" step="0.01" class="form-control" name="wetland_area" placeholder="如: 20">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">计算年限</label>
+                                <input type="number" class="form-control" name="years" value="1" min="1">
+                            </div>
+                        </div>
+                        <div class="row mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label">碳汇项目类型</label>
+                                <select class="form-select" name="project_type">
+                                    <option value="">无</option>
+                                    <option value="afforestation">植树造林</option>
+                                    <option value="reforestation">森林恢复</option>
+                                    <option value="agroforestry">农林业复合</option>
+                                    <option value="grassland_restoration">草地恢复</option>
+                                    <option value="wetland_restoration">湿地恢复</option>
+                                    <option value="soil_carbon_management">农田土壤碳管理</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">项目面积 (公顷)</label>
+                                <input type="number" step="0.01" class="form-control" name="project_area" placeholder="如: 50">
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-primary w-100" onclick="calculateCarbonSequestration()">
+                            计算碳汇量
+                        </button>
+                    </form>
+                    
+                    <div id="sequestrationResult" class="mt-4" style="display: none;">
+                        <div class="card bg-light">
+                            <div class="card-body">
+                                <h6 class="text-success mb-3">计算结果</h6>
+                                <div class="row">
+                                    <div class="col-md-6">
+                                        <p class="mb-1"><strong>年碳汇量:</strong> <span id="annualSeq" class="text-success"></span> 吨CO₂e</p>
+                                        <p class="mb-1"><strong>总碳汇量:</strong> <span id="totalSeq" class="text-success"></span> 吨CO₂e</p>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <p class="mb-1"><strong>相当于植树:</strong> <span id="treesEq"></span> 棵</p>
+                                        <p class="mb-1"><strong>相当于减排:</strong> <span id="carsEq"></span> 辆汽车年排放</p>
+                                    </div>
+                                </div>
+                                <div id="seqBreakdown" class="mt-3"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="card">
+        <div class="card-header bg-transparent border-bottom-0">
+            <h5 class="mb-0">📋 温室气体监测数据录入</h5>
+        </div>
+        <div class="card-body">
+            <form id="carbonMonitoringForm">
+                <div class="row mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label">监测站点 *</label>
+                        <select class="form-select" name="station_id" id="carbonStationSelect" required>
+                            <option value="">请选择站点</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">监测时间</label>
+                        <input type="datetime-local" class="form-control" name="timestamp" id="carbonTimestamp">
+                    </div>
+                </div>
+                
+                <h6 class="mb-3 text-muted">大气浓度监测 (ppm)</h6>
+                <div class="row mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label">CO₂ 浓度</label>
+                        <input type="number" step="0.01" class="form-control" name="co2_concentration" placeholder="如: 420">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">CH₄ 浓度</label>
+                        <input type="number" step="0.001" class="form-control" name="ch4_concentration" placeholder="如: 1.9">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">N₂O 浓度</label>
+                        <input type="number" step="0.001" class="form-control" name="n2o_concentration" placeholder="如: 0.33">
+                    </div>
+                </div>
+                
+                <h6 class="mb-3 text-muted">排放量估算 (吨/年)</h6>
+                <div class="row mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label">CO₂ 排放量</label>
+                        <input type="number" step="0.01" class="form-control" name="co2_emission" placeholder="如: 1000">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">CH₄ 排放量</label>
+                        <input type="number" step="0.01" class="form-control" name="ch4_emission" placeholder="如: 50">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">N₂O 排放量</label>
+                        <input type="number" step="0.01" class="form-control" name="n2o_emission" placeholder="如: 5">
+                    </div>
+                </div>
+                
+                <div class="d-flex justify-content-end">
+                    <button type="button" class="btn btn-secondary me-2" onclick="resetCarbonForm()">重置</button>
+                    <button type="button" class="btn btn-primary" onclick="submitCarbonData()">提交数据</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    let intensityChart, sankeyChart, sectorChart;
+    
+    document.addEventListener('DOMContentLoaded', function() {
+        initCharts();
+        loadCarbonDashboardData();
+        loadCarbonStations();
+        setDefaultCarbonTime();
+        
+        document.getElementById('yearSelect').addEventListener('change', function() {
+            loadCarbonDashboardData();
+        });
+    });
+    
+    function initCharts() {
+        intensityChart = echarts.init(document.getElementById('intensityChart'));
+        sankeyChart = echarts.init(document.getElementById('sankeyChart'));
+        sectorChart = echarts.init(document.getElementById('sectorChart'));
+        
+        window.addEventListener('resize', function() {
+            intensityChart.resize();
+            sankeyChart.resize();
+            sectorChart.resize();
+        });
+    }
+    
+    function setDefaultCarbonTime() {
+        const now = new Date();
+        now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+        document.getElementById('carbonTimestamp').value = now.toISOString().slice(0, 16);
+    }
+    
+    async function loadCarbonStations() {
+        try {
+            const response = await axios.get('/api/stations');
+            const stations = response.data;
+            
+            const select = document.getElementById('carbonStationSelect');
+            select.innerHTML = '<option value="">请选择站点</option>' + 
+                stations.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+            
+        } catch (error) {
+            console.error('加载站点失败:', error);
+        }
+    }
+    
+    async function loadCarbonDashboardData() {
+        showLoading();
+        try {
+            const year = document.getElementById('yearSelect').value;
+            const response = await axios.get(`/api/carbon-dashboard-data?year=${year}`);
+            const data = response.data;
+            
+            updateSummaryCards(data);
+            renderIntensityChart(data);
+            renderSankeyChart(data);
+            renderSectorChart(data);
+            
+        } catch (error) {
+            console.error('加载碳排数据失败:', error);
+            showToast('加载碳排数据失败', 'danger');
+        } finally {
+            hideLoading();
+        }
+    }
+    
+    function updateSummaryCards(data) {
+        if (data.regional_stats) {
+            document.getElementById('totalCo2e').textContent = formatNumber(data.regional_stats.total_co2e);
+            document.getElementById('carbonIntensity').textContent = data.regional_stats.carbon_intensity?.toFixed(2) || '--';
+            document.getElementById('carbonSequestration').textContent = formatNumber(data.regional_stats.carbon_sequestration);
+            document.getElementById('netEmission').textContent = formatNumber(data.regional_stats.net_emission);
+        }
+    }
+    
+    function formatNumber(num) {
+        if (num >= 10000) {
+            return (num / 10000).toFixed(2) + '万';
+        }
+        return num?.toFixed(0) || '--';
+    }
+    
+    function renderIntensityChart(data) {
+        const nationalIntensity = data.national_carbon_intensity || 55;
+        const regionalIntensity = data.regional_stats?.carbon_intensity || 0;
+        
+        const option = {
+            tooltip: {
+                trigger: 'axis',
+                axisPointer: {
+                    type: 'shadow'
+                }
+            },
+            legend: {
+                data: ['本乡镇', '全国均值']
+            },
+            grid: {
+                left: '3%',
+                right: '4%',
+                bottom: '3%',
+                containLabel: true
+            },
+            xAxis: {
+                type: 'category',
+                data: ['碳排放强度\n(吨CO₂e/万元GDP)']
+            },
+            yAxis: {
+                type: 'value',
+                name: '吨CO₂e/万元GDP'
+            },
+            series: [
+                {
+                    name: '本乡镇',
+                    type: 'bar',
+                    data: [regionalIntensity],
+                    itemStyle: {
+                        color: regionalIntensity > nationalIntensity ? '#e74c3c' : '#2ecc71'
+                    },
+                    label: {
+                        show: true,
+                        position: 'top',
+                        formatter: '{c}'
+                    }
+                },
+                {
+                    name: '全国均值',
+                    type: 'bar',
+                    data: [nationalIntensity],
+                    itemStyle: {
+                        color: '#3498db'
+                    },
+                    label: {
+                        show: true,
+                        position: 'top',
+                        formatter: '{c}'
+                    }
+                }
+            ],
+            graphic: data.regional_stats?.carbon_intensity_vs_national ? [{
+                type: 'text',
+                left: 'center',
+                top: '10%',
+                style: {
+                    text: data.regional_stats.carbon_intensity_vs_national.ratio > 100 
+                        ? `高于全国均值 ${(data.regional_stats.carbon_intensity_vs_national.ratio - 100).toFixed(1)}%`
+                        : `低于全国均值 ${(100 - data.regional_stats.carbon_intensity_vs_national.ratio).toFixed(1)}%`,
+                    fill: data.regional_stats.carbon_intensity_vs_national.ratio > 100 ? '#e74c3c' : '#2ecc71',
+                    fontSize: 14,
+                    fontWeight: 'bold'
+                }
+            }] : []
+        };
+        
+        intensityChart.setOption(option);
+    }
+    
+    function renderSankeyChart(data) {
+        if (!data.carbon_flow_sankey) {
+            sankeyChart.setOption({
+                title: {
+                    text: '暂无碳流数据',
+                    left: 'center',
+                    top: 'center'
+                }
+            });
+            return;
+        }
+        
+        const option = {
+            tooltip: {
+                trigger: 'item',
+                formatter: '{b}: {c} 吨CO₂e'
+            },
+            series: [
+                {
+                    type: 'sankey',
+                    layout: 'none',
+                    emphasis: {
+                        focus: 'adjacency'
+                    },
+                    data: data.carbon_flow_sankey.nodes,
+                    links: data.carbon_flow_sankey.links,
+                    lineStyle: {
+                        color: 'gradient',
+                        curveness: 0.5
+                    },
+                    label: {
+                        color: '#333'
+                    }
+                }
+            ]
+        };
+        
+        sankeyChart.setOption(option);
+    }
+    
+    function renderSectorChart(data) {
+        if (!data.sector_emissions || Object.keys(data.sector_emissions).length === 0) {
+            sectorChart.setOption({
+                title: {
+                    text: '暂无行业数据',
+                    left: 'center',
+                    top: 'center'
+                }
+            });
+            return;
+        }
+        
+        const pieData = Object.entries(data.sector_emissions).map(([key, value]) => ({
+            name: key,
+            value: value.co2e
+        }));
+        
+        const option = {
+            tooltip: {
+                trigger: 'item',
+                formatter: '{b}: {c} 吨CO₂e ({d}%)'
+            },
+            legend: {
+                orient: 'vertical',
+                right: '5%',
+                top: 'center'
+            },
+            series: [
+                {
+                    name: '行业碳排放',
+                    type: 'pie',
+                    radius: ['40%', '70%'],
+                    center: ['40%', '50%'],
+                    avoidLabelOverlap: false,
+                    itemStyle: {
+                        borderRadius: 10,
+                        borderColor: '#fff',
+                        borderWidth: 2
+                    },
+                    label: {
+                        show: false
+                    },
+                    emphasis: {
+                        label: {
+                            show: true,
+                            fontSize: 14,
+                            fontWeight: 'bold'
+                        }
+                    },
+                    data: pieData
+                }
+            ]
+        };
+        
+        sectorChart.setOption(option);
+    }
+    
+    async function calculateCarbonSequestration() {
+        const form = document.getElementById('carbonSequestrationForm');
+        const formData = new FormData(form);
+        
+        const data = {
+            forest_area: parseFloat(formData.get('forest_area')) || 0,
+            grassland_area: parseFloat(formData.get('grassland_area')) || 0,
+            wetland_area: parseFloat(formData.get('wetland_area')) || 0,
+            years: parseInt(formData.get('years')) || 1,
+            project_type: formData.get('project_type') || null,
+            project_area: parseFloat(formData.get('project_area')) || 0
+        };
+        
+        try {
+            showLoading();
+            const response = await axios.post('/api/carbon-sequestration-calculate', data);
+            const result = response.data;
+            
+            document.getElementById('sequestrationResult').style.display = 'block';
+            document.getElementById('annualSeq').textContent = result.annual_sequestration.toLocaleString();
+            document.getElementById('totalSeq').textContent = result.total_sequestration.toLocaleString();
+            
+            if (result.equivalent_benefits) {
+                document.getElementById('treesEq').textContent = result.equivalent_benefits.trees_equivalent.toLocaleString();
+                document.getElementById('carsEq').textContent = result.equivalent_benefits.cars_off_road.toLocaleString();
+            }
+            
+            if (result.breakdown) {
+                let breakdownHtml = '<hr><p class="mb-2"><strong>详细分解:</strong></p><div class="row">';
+                if (result.breakdown.forest && result.breakdown.forest.area_ha > 0) {
+                    breakdownHtml += `<div class="col-md-4"><small>森林: ${result.breakdown.forest.area_ha} 公顷 → ${result.breakdown.forest.annual_sequestration} 吨/年</small></div>`;
+                }
+                if (result.breakdown.grassland && result.breakdown.grassland.area_ha > 0) {
+                    breakdownHtml += `<div class="col-md-4"><small>草地: ${result.breakdown.grassland.area_ha} 公顷 → ${result.breakdown.grassland.annual_sequestration} 吨/年</small></div>`;
+                }
+                if (result.breakdown.wetland && result.breakdown.wetland.area_ha > 0) {
+                    breakdownHtml += `<div class="col-md-4"><small>湿地: ${result.breakdown.wetland.area_ha} 公顷 → ${result.breakdown.wetland.annual_sequestration} 吨/年</small></div>`;
+                }
+                if (result.breakdown.project) {
+                    breakdownHtml += `<div class="col-md-12 mt-2"><small class="text-success">碳汇项目: ${result.breakdown.project.type} - ${result.breakdown.project.area_ha} 公顷 → ${result.breakdown.project.annual_sequestration} 吨/年</small></div>`;
+                }
+                breakdownHtml += '</div>';
+                document.getElementById('seqBreakdown').innerHTML = breakdownHtml;
+            }
+            
+            showToast('碳汇计算完成', 'success');
+            
+        } catch (error) {
+            console.error('计算碳汇失败:', error);
+            showToast('计算碳汇失败', 'danger');
+        } finally {
+            hideLoading();
+        }
+    }
+    
+    function resetCarbonForm() {
+        document.getElementById('carbonMonitoringForm').reset();
+        setDefaultCarbonTime();
+    }
+    
+    async function submitCarbonData() {
+        const form = document.getElementById('carbonMonitoringForm');
+        const formData = new FormData(form);
+        
+        const data = {};
+        formData.forEach((value, key) => {
+            if (value !== '') {
+                if (key === 'station_id') {
+                    data[key] = parseInt(value);
+                } else if (key === 'timestamp') {
+                    data[key] = value.replace('T', ' ') + ':00';
+                } else {
+                    data[key] = parseFloat(value);
+                }
+            }
+        });
+        
+        if (!data.station_id) {
+            showToast('请选择监测站点', 'warning');
+            return;
+        }
+        
+        try {
+            showLoading();
+            const response = await axios.post('/api/carbon-monitoring', data);
+            
+            if (response.data.success) {
+                showToast(`数据提交成功，CO₂当量: ${response.data.co2_equivalent} 吨`, 'success');
+                resetCarbonForm();
+            }
+        } catch (error) {
+            console.error('提交数据失败:', error);
+            showToast('提交数据失败', 'danger');
+        } finally {
+            hideLoading();
+        }
+    }
+</script>
+{% endblock %}
