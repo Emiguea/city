@@ -1,9 +1,18 @@
 from flask import Flask, render_template, jsonify, request
 from config import Config
 from extensions import db
+from validators import (
+    Validator, create_error_response,
+    STATION_SCHEMA, ENVIRONMENTAL_DATA_SCHEMA,
+    GOVERNANCE_PROJECT_SCHEMA, CARBON_MONITORING_SCHEMA,
+    CARBON_FLOW_SCHEMA, REGIONAL_CARBON_STATS_SCHEMA,
+    CARBON_SEQUESTRATION_CALC_SCHEMA, QUERY_PARAM_SCHEMAS,
+    validate_integer, validate_date
+)
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
+from typing import Optional, Tuple
 
 app = Flask(__name__)
 app.config.from_object(Config)
@@ -13,6 +22,74 @@ from models import (
     MonitoringStation, EnvironmentalData, GovernanceProject, Alert,
     CarbonMonitoringData, CarbonFlowData, RegionalCarbonStats
 )
+
+def validate_query_params(params, schema_names=None) -> Tuple[dict, Optional[dict]]:
+    if schema_names is None:
+        schema_names = ['station_id', 'start_date', 'end_date', 'year', 'region', 'days']
+    
+    validator = Validator()
+    result = {}
+    
+    for name in schema_names:
+        if name in QUERY_PARAM_SCHEMAS:
+            value = params.get(name)
+            result[name] = validator.validate(value, name, QUERY_PARAM_SCHEMAS[name])
+    
+    if validator.has_errors():
+        return result, create_error_response(validator.errors)[0]
+    
+    return result, None
+
+def validate_json_body(schema) -> Tuple[dict, Optional[dict]]:
+    try:
+        data = request.get_json()
+        if data is None:
+            return {}, create_error_response([{
+                'field': 'request',
+                'message': '请求体必须是有效的JSON格式',
+                'value': None
+            }])[0]
+    except Exception as e:
+        return {}, create_error_response([{
+            'field': 'request',
+            'message': f'JSON解析失败: {str(e)}',
+            'value': None
+        }])[0]
+    
+    validator = Validator()
+    validated_data = validator.validate_dict(data, schema)
+    
+    if validator.has_errors():
+        return validated_data, create_error_response(validator.errors)[0]
+    
+    return validated_data, None
+
+@app.errorhandler(400)
+def bad_request_error(error):
+    return jsonify({
+        'success': False,
+        'error': 'Bad Request',
+        'message': str(error),
+        'timestamp': datetime.utcnow().isoformat()
+    }), 400
+
+@app.errorhandler(404)
+def not_found_error(error):
+    return jsonify({
+        'success': False,
+        'error': 'Not Found',
+        'message': '请求的资源不存在',
+        'timestamp': datetime.utcnow().isoformat()
+    }), 404
+
+@app.errorhandler(500)
+def internal_error(error):
+    return jsonify({
+        'success': False,
+        'error': 'Internal Server Error',
+        'message': '服务器内部错误，请稍后重试',
+        'timestamp': datetime.utcnow().isoformat()
+    }), 500
 
 @app.route('/')
 def index():
@@ -55,32 +132,39 @@ def api_stations():
         } for s in stations])
     
     elif request.method == 'POST':
-        data = request.get_json()
+        validated_data, error = validate_json_body(STATION_SCHEMA)
+        if error:
+            return jsonify(error), 400
+        
         station = MonitoringStation(
-            name=data['name'],
-            location=data['location'],
-            type=data['type'],
-            status=data.get('status', 'active')
+            name=validated_data['name'],
+            location=validated_data.get('location'),
+            type=validated_data.get('type'),
+            status=validated_data.get('status', 'active')
         )
         db.session.add(station)
         db.session.commit()
-        return jsonify({'success': True, 'id': station.id})
+        return jsonify({'success': True, 'id': station.id}), 201
 
 @app.route('/api/environmental-data', methods=['GET', 'POST'])
 def api_environmental_data():
     if request.method == 'GET':
-        station_id = request.args.get('station_id')
-        start_date = request.args.get('start_date')
-        end_date = request.args.get('end_date')
+        params, error = validate_query_params(request.args, ['station_id', 'start_date', 'end_date'])
+        if error:
+            return jsonify(error), 400
         
         query = EnvironmentalData.query
         
-        if station_id:
-            query = query.filter_by(station_id=int(station_id))
+        station_id = params.get('station_id')
+        start_date = params.get('start_date')
+        end_date = params.get('end_date')
+        
+        if station_id is not None:
+            query = query.filter_by(station_id=station_id)
         if start_date:
-            query = query.filter(EnvironmentalData.timestamp >= datetime.strptime(start_date, '%Y-%m-%d'))
+            query = query.filter(EnvironmentalData.timestamp >= start_date)
         if end_date:
-            query = query.filter(EnvironmentalData.timestamp <= datetime.strptime(end_date, '%Y-%m-%d') + timedelta(days=1))
+            query = query.filter(EnvironmentalData.timestamp <= end_date + timedelta(days=1))
         
         data = query.order_by(EnvironmentalData.timestamp.desc()).all()
         
@@ -102,27 +186,40 @@ def api_environmental_data():
         } for d in data])
     
     elif request.method == 'POST':
-        data = request.get_json()
+        validated_data, error = validate_json_body(ENVIRONMENTAL_DATA_SCHEMA)
+        if error:
+            return jsonify(error), 400
+        
+        station = MonitoringStation.query.get(validated_data['station_id'])
+        if not station:
+            return jsonify({
+                'success': False,
+                'error': 'Station not found',
+                'errors': [{'field': 'station_id', 'message': '监测站点不存在', 'value': validated_data['station_id']}]
+            }), 404
+        
+        timestamp = validated_data.get('timestamp') or datetime.now()
+        
         env_data = EnvironmentalData(
-            station_id=data['station_id'],
-            timestamp=datetime.strptime(data['timestamp'], '%Y-%m-%d %H:%M:%S') if data.get('timestamp') else datetime.now(),
-            water_ph=data.get('water_ph'),
-            water_do=data.get('water_do'),
-            water_cod=data.get('water_cod'),
-            water_nh3n=data.get('water_nh3n'),
-            air_pm25=data.get('air_pm25'),
-            air_pm10=data.get('air_pm10'),
-            air_so2=data.get('air_so2'),
-            air_no2=data.get('air_no2'),
-            air_o3=data.get('air_o3'),
-            air_co=data.get('air_co')
+            station_id=validated_data['station_id'],
+            timestamp=timestamp,
+            water_ph=validated_data.get('water_ph'),
+            water_do=validated_data.get('water_do'),
+            water_cod=validated_data.get('water_cod'),
+            water_nh3n=validated_data.get('water_nh3n'),
+            air_pm25=validated_data.get('air_pm25'),
+            air_pm10=validated_data.get('air_pm10'),
+            air_so2=validated_data.get('air_so2'),
+            air_no2=validated_data.get('air_no2'),
+            air_o3=validated_data.get('air_o3'),
+            air_co=validated_data.get('air_co')
         )
         db.session.add(env_data)
         db.session.commit()
         
         check_alerts(env_data)
         
-        return jsonify({'success': True, 'id': env_data.id})
+        return jsonify({'success': True, 'id': env_data.id}), 201
 
 @app.route('/api/governance-projects', methods=['GET', 'POST'])
 def api_governance_projects():
@@ -137,24 +234,35 @@ def api_governance_projects():
             'end_date': p.end_date.isoformat() if p.end_date else None,
             'status': p.status,
             'budget': p.budget,
-            'expected_improvement': p.expected_improvement
+            'expected_improvement': p.expected_improvement,
+            'project_type': p.project_type,
+            'carbon_reduction_target': p.carbon_reduction_target,
+            'actual_carbon_reduction': p.actual_carbon_reduction,
+            'carbon_sequestration': p.carbon_sequestration
         } for p in projects])
     
     elif request.method == 'POST':
-        data = request.get_json()
+        validated_data, error = validate_json_body(GOVERNANCE_PROJECT_SCHEMA)
+        if error:
+            return jsonify(error), 400
+        
         project = GovernanceProject(
-            name=data['name'],
-            description=data.get('description'),
-            location=data.get('location'),
-            start_date=datetime.strptime(data['start_date'], '%Y-%m-%d') if data.get('start_date') else None,
-            end_date=datetime.strptime(data['end_date'], '%Y-%m-%d') if data.get('end_date') else None,
-            status=data.get('status', 'planning'),
-            budget=data.get('budget'),
-            expected_improvement=data.get('expected_improvement')
+            name=validated_data['name'],
+            description=validated_data.get('description'),
+            location=validated_data.get('location'),
+            start_date=validated_data.get('start_date'),
+            end_date=validated_data.get('end_date'),
+            status=validated_data.get('status', 'planning'),
+            budget=validated_data.get('budget'),
+            expected_improvement=validated_data.get('expected_improvement'),
+            project_type=validated_data.get('project_type'),
+            carbon_reduction_target=validated_data.get('carbon_reduction_target'),
+            actual_carbon_reduction=validated_data.get('actual_carbon_reduction'),
+            carbon_sequestration=validated_data.get('carbon_sequestration')
         )
         db.session.add(project)
         db.session.commit()
-        return jsonify({'success': True, 'id': project.id})
+        return jsonify({'success': True, 'id': project.id}), 201
 
 @app.route('/api/alerts', methods=['GET'])
 def api_alerts():
@@ -187,18 +295,22 @@ def resolve_alert(alert_id):
 def api_environmental_score():
     from utils import calculate_environmental_score
     
-    station_id = request.args.get('station_id')
-    start_date = request.args.get('start_date')
-    end_date = request.args.get('end_date')
+    params, error = validate_query_params(request.args, ['station_id', 'start_date', 'end_date'])
+    if error:
+        return jsonify(error), 400
+    
+    station_id = params.get('station_id')
+    start_date = params.get('start_date')
+    end_date = params.get('end_date')
     
     query = EnvironmentalData.query
     
-    if station_id:
-        query = query.filter_by(station_id=int(station_id))
+    if station_id is not None:
+        query = query.filter_by(station_id=station_id)
     if start_date:
-        query = query.filter(EnvironmentalData.timestamp >= datetime.strptime(start_date, '%Y-%m-%d'))
+        query = query.filter(EnvironmentalData.timestamp >= start_date)
     if end_date:
-        query = query.filter(EnvironmentalData.timestamp <= datetime.strptime(end_date, '%Y-%m-%d') + timedelta(days=1))
+        query = query.filter(EnvironmentalData.timestamp <= end_date + timedelta(days=1))
     
     data = query.order_by(EnvironmentalData.timestamp).all()
     
@@ -448,18 +560,22 @@ def check_alerts(env_data):
 @app.route('/api/carbon-monitoring', methods=['GET', 'POST'])
 def api_carbon_monitoring():
     if request.method == 'GET':
-        station_id = request.args.get('station_id')
-        start_date = request.args.get('start_date')
-        end_date = request.args.get('end_date')
+        params, error = validate_query_params(request.args, ['station_id', 'start_date', 'end_date'])
+        if error:
+            return jsonify(error), 400
         
         query = CarbonMonitoringData.query
         
-        if station_id:
-            query = query.filter_by(station_id=int(station_id))
+        station_id = params.get('station_id')
+        start_date = params.get('start_date')
+        end_date = params.get('end_date')
+        
+        if station_id is not None:
+            query = query.filter_by(station_id=station_id)
         if start_date:
-            query = query.filter(CarbonMonitoringData.timestamp >= datetime.strptime(start_date, '%Y-%m-%d'))
+            query = query.filter(CarbonMonitoringData.timestamp >= start_date)
         if end_date:
-            query = query.filter(CarbonMonitoringData.timestamp <= datetime.strptime(end_date, '%Y-%m-%d') + timedelta(days=1))
+            query = query.filter(CarbonMonitoringData.timestamp <= end_date + timedelta(days=1))
         
         data = query.order_by(CarbonMonitoringData.timestamp.desc()).all()
         
@@ -478,20 +594,31 @@ def api_carbon_monitoring():
         } for d in data])
     
     elif request.method == 'POST':
-        data = request.get_json()
+        validated_data, error = validate_json_body(CARBON_MONITORING_SCHEMA)
+        if error:
+            return jsonify(error), 400
         
-        co2_emission = data.get('co2_emission', 0) or 0
-        ch4_emission = data.get('ch4_emission', 0) or 0
-        n2o_emission = data.get('n2o_emission', 0) or 0
+        station = MonitoringStation.query.get(validated_data['station_id'])
+        if not station:
+            return jsonify({
+                'success': False,
+                'error': 'Station not found',
+                'errors': [{'field': 'station_id', 'message': '监测站点不存在', 'value': validated_data['station_id']}]
+            }), 404
+        
+        co2_emission = validated_data.get('co2_emission', 0) or 0
+        ch4_emission = validated_data.get('ch4_emission', 0) or 0
+        n2o_emission = validated_data.get('n2o_emission', 0) or 0
         
         co2_equivalent = co2_emission + ch4_emission * 28 + n2o_emission * 265
+        timestamp = validated_data.get('timestamp') or datetime.now()
         
         carbon_data = CarbonMonitoringData(
-            station_id=data['station_id'],
-            timestamp=datetime.strptime(data['timestamp'], '%Y-%m-%d %H:%M:%S') if data.get('timestamp') else datetime.now(),
-            co2_concentration=data.get('co2_concentration'),
-            ch4_concentration=data.get('ch4_concentration'),
-            n2o_concentration=data.get('n2o_concentration'),
+            station_id=validated_data['station_id'],
+            timestamp=timestamp,
+            co2_concentration=validated_data.get('co2_concentration'),
+            ch4_concentration=validated_data.get('ch4_concentration'),
+            n2o_concentration=validated_data.get('n2o_concentration'),
             co2_emission=co2_emission,
             ch4_emission=ch4_emission,
             n2o_emission=n2o_emission,
@@ -500,18 +627,22 @@ def api_carbon_monitoring():
         db.session.add(carbon_data)
         db.session.commit()
         
-        return jsonify({'success': True, 'id': carbon_data.id, 'co2_equivalent': co2_equivalent})
+        return jsonify({'success': True, 'id': carbon_data.id, 'co2_equivalent': co2_equivalent}), 201
 
 @app.route('/api/carbon-flow', methods=['GET', 'POST'])
 def api_carbon_flow():
     if request.method == 'GET':
-        year = request.args.get('year')
-        region = request.args.get('region')
+        params, error = validate_query_params(request.args, ['year', 'region'])
+        if error:
+            return jsonify(error), 400
         
         query = CarbonFlowData.query
         
-        if year:
-            query = query.filter_by(year=int(year))
+        year = params.get('year')
+        region = params.get('region')
+        
+        if year is not None:
+            query = query.filter_by(year=year)
         if region:
             query = query.filter_by(region=region)
         
@@ -532,21 +663,23 @@ def api_carbon_flow():
         } for d in data])
     
     elif request.method == 'POST':
-        data = request.get_json()
+        validated_data, error = validate_json_body(CARBON_FLOW_SCHEMA)
+        if error:
+            return jsonify(error), 400
         
-        co2_emission = data.get('co2_emission', 0) or 0
-        ch4_emission = data.get('ch4_emission', 0) or 0
-        n2o_emission = data.get('n2o_emission', 0) or 0
+        co2_emission = validated_data.get('co2_emission', 0) or 0
+        ch4_emission = validated_data.get('ch4_emission', 0) or 0
+        n2o_emission = validated_data.get('n2o_emission', 0) or 0
         
         total_co2e = co2_emission + ch4_emission * 28 + n2o_emission * 265
         
         flow_data = CarbonFlowData(
-            year=data['year'],
-            month=data.get('month'),
-            region=data.get('region'),
-            source_type=data.get('source_type'),
-            energy_type=data.get('energy_type'),
-            sector=data.get('sector'),
+            year=validated_data['year'],
+            month=validated_data.get('month'),
+            region=validated_data.get('region'),
+            source_type=validated_data.get('source_type'),
+            energy_type=validated_data.get('energy_type'),
+            sector=validated_data.get('sector'),
             co2_emission=co2_emission,
             ch4_emission=ch4_emission,
             n2o_emission=n2o_emission,
@@ -555,20 +688,24 @@ def api_carbon_flow():
         db.session.add(flow_data)
         db.session.commit()
         
-        return jsonify({'success': True, 'id': flow_data.id})
+        return jsonify({'success': True, 'id': flow_data.id}), 201
 
 @app.route('/api/regional-carbon-stats', methods=['GET', 'POST'])
 def api_regional_carbon_stats():
     if request.method == 'GET':
-        region = request.args.get('region')
-        year = request.args.get('year')
+        params, error = validate_query_params(request.args, ['region', 'year'])
+        if error:
+            return jsonify(error), 400
         
         query = RegionalCarbonStats.query
         
+        region = params.get('region')
+        year = params.get('year')
+        
         if region:
             query = query.filter_by(region=region)
-        if year:
-            query = query.filter_by(year=int(year))
+        if year is not None:
+            query = query.filter_by(year=year)
         
         data = query.order_by(RegionalCarbonStats.year.desc()).all()
         
@@ -587,21 +724,23 @@ def api_regional_carbon_stats():
         } for d in data])
     
     elif request.method == 'POST':
-        data = request.get_json()
+        validated_data, error = validate_json_body(REGIONAL_CARBON_STATS_SCHEMA)
+        if error:
+            return jsonify(error), 400
         
-        total_co2 = data.get('total_co2_emission', 0) or 0
-        total_ch4 = data.get('total_ch4_emission', 0) or 0
-        total_n2o = data.get('total_n2o_emission', 0) or 0
-        gdp = data.get('gdp_value')
-        carbon_sequestration = data.get('carbon_sequestration', 0) or 0
+        total_co2 = validated_data.get('total_co2_emission', 0) or 0
+        total_ch4 = validated_data.get('total_ch4_emission', 0) or 0
+        total_n2o = validated_data.get('total_n2o_emission', 0) or 0
+        gdp = validated_data.get('gdp_value')
+        carbon_sequestration = validated_data.get('carbon_sequestration', 0) or 0
         
         total_co2e = total_co2 + total_ch4 * 28 + total_n2o * 265
         carbon_intensity = (total_co2e / gdp * 10000) if gdp and gdp > 0 else None
         net_emission = total_co2e - carbon_sequestration
         
         stats = RegionalCarbonStats(
-            region=data['region'],
-            year=data['year'],
+            region=validated_data['region'],
+            year=validated_data['year'],
             total_co2_emission=total_co2,
             total_ch4_emission=total_ch4,
             total_n2o_emission=total_n2o,
@@ -620,7 +759,7 @@ def api_regional_carbon_stats():
             'total_co2e': total_co2e,
             'carbon_intensity': carbon_intensity,
             'net_emission': net_emission
-        })
+        }), 201
 
 @app.route('/api/carbon-dashboard-data', methods=['GET'])
 def api_carbon_dashboard_data():
@@ -742,17 +881,23 @@ def api_carbon_dashboard_data():
 def api_calculate_carbon_sequestration():
     from utils import calculate_carbon_sequestration
     
-    data = request.get_json()
+    validated_data, error = validate_json_body(CARBON_SEQUESTRATION_CALC_SCHEMA)
+    if error:
+        return jsonify(error), 400
     
-    forest_area = data.get('forest_area', 0)
-    grassland_area = data.get('grassland_area', 0)
-    wetland_area = data.get('wetland_area', 0)
-    years = data.get('years', 1)
+    forest_area = validated_data.get('forest_area', 0) or 0
+    grassland_area = validated_data.get('grassland_area', 0) or 0
+    wetland_area = validated_data.get('wetland_area', 0) or 0
+    years = validated_data.get('years', 1) or 1
+    project_type = validated_data.get('project_type')
+    project_area = validated_data.get('project_area', 0) or 0
     
     result = calculate_carbon_sequestration(
         forest_area=forest_area,
         grassland_area=grassland_area,
         wetland_area=wetland_area,
+        project_type=project_type,
+        project_area=project_area,
         years=years
     )
     
